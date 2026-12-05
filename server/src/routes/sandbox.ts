@@ -182,10 +182,11 @@ router.post("/cancel", (req, res) => {
   if (!session || typeof session.login !== "string" || !session.login.trim()) {
     return res.status(401).json({ error: "Sign in with GitHub to continue.", code: "AUTH_REQUIRED" });
   }
-  if (!canCancelSandboxRun(activeRun, runId, session.login)) {
+  const run = activeRun;
+  if (!canCancelSandboxRun(run, runId, session.login)) {
     return res.status(404).json({ error: "No active sandbox run matches this runId." });
   }
-  activeRun.controller.abort();
+  run.controller.abort();
   return res.status(202).json({ status: "cancellation_requested" });
 });
 
