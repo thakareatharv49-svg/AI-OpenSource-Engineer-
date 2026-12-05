@@ -88,7 +88,7 @@ function createMockSpawn(mode: "pass" | "fail" | "timeout" | "large-output") {
     }
     child.stdout = new PassThrough();
     child.stderr = new PassThrough();
-    child.kill = () => true;
+    child.kill = () => { setImmediate(() => child.emit("close", null)); return true; };
     if (mode !== "timeout") {
       setImmediate(() => {
         child.stdout.write(mode === "large-output" ? "x".repeat(40_000) : "sandbox stdout");
