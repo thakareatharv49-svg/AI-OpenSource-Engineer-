@@ -1,6 +1,6 @@
 # AI Open Source Engineer — Implementation Roadmap
 
-**Updated:** 2026-11-03  
+**Updated:** 2026-12-05  
 **Source of truth:** `docs/PRODUCT_REQUIREMENTS.md`
 
 ## Execution order
@@ -143,3 +143,25 @@ Live OAuth/browser verification, two-real-account acceptance, production Redis, 
 The contribution UI now exposes search terms, repository, labels, sort/order, freshness threshold, matching issue links, exclusion reasons, and pagination. The API validates and bounds these filters, uses OR semantics for label alternatives, returns exclusion counts, and uses the current user's GitHub token when available. Repository analysis prioritizes contribution guidance/manifests and fails closed on missing or documentation-only source context.
 
 **Remaining integration acceptance:** live GitHub issue-search behavior, real public/private repository file retrieval, and large/truncated repository behavior must still be exercised against representative repositories. Language/framework facets are not a dedicated filter yet; linked-PR detection is not exhaustive from search payloads; assignment/claim labels remain heuristics. Do not describe those integrations as verified by unit tests.
+
+
+## Repository-wide status refresh — 2026-12-05
+
+See [the full repository audit](./REPOSITORY_AUDIT_2026-12-05.md) for exact evidence and findings. The main commit audited was `179c5dd185d9314e6ea274701358f75bf9529844`; push CI `42161258964` and CodeQL `42161258971` both passed on that SHA. There were no open PRs at the audit snapshot.
+
+### Part completion reconciliation
+
+- **Part 1:** substantially complete; the active `Protect main` ruleset still has zero required approvals and no required status checks. Administrative action remains outstanding.
+- **Part 2:** automated implementation and test scope complete; live OAuth, two-account browser isolation, and production Redis acceptance remain outstanding.
+- **Part 3:** automated issue/repository intelligence implementation and test scope complete and merged in PR #164; live GitHub search and representative large/private repository integration remain outstanding.
+- **Part 4:** not complete. Branch creation currently resolves the requested base ref from the fork, not the canonical upstream. Change it to verify the upstream base SHA and create/reuse the fork branch only at that exact commit. Verify commit author/committer attribution before reporting success.
+- **Part 5:** partially implemented. Upstream/fork/author identity is checked and owner review is requested after PR creation, but exact duplicate-PR lookup and lost-response retry reconciliation remain to be added.
+- **Parts 6–10:** retain as implementation/acceptance workstreams; do not mark complete without current code review and real-provider evidence.
+
+### New security task before sandbox multi-user use
+
+Bind the active sandbox run to the initiating GitHub login and reject cancellation from any other account, even when a run ID is known. Add a cross-account regression test. Keep `SANDBOX_ENABLED=false` until this is fixed and tested.
+
+### Repository hygiene
+
+Historical October 2026 context documents and the root `PROJECT_STATUS_AND_ROADMAP.md` are labelled as archives. Do not use their older milestone number or next-action statements as current state. Branch cleanup is a separate controlled task: compare each branch to `main` and associated PRs before deleting anything.
