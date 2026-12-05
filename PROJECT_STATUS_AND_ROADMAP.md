@@ -1,3 +1,5 @@
+> **Historical archive — superseded for current status (2026-12-05).** This file preserves the October 15 milestone-by-milestone history and may contain outdated next steps or conflicting completion statements. For current verified state, use [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md), [docs/IMPLEMENTATION_ROADMAP.md](docs/IMPLEMENTATION_ROADMAP.md), and [docs/REPOSITORY_AUDIT_2026-12-05.md](docs/REPOSITORY_AUDIT_2026-12-05.md). Do not use this archive as the current project handoff.
+
 # AI Open Source Engineer — Project Memory, Status, and Roadmap
 
 Last updated: 2026-10-15

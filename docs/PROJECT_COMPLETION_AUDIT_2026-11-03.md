@@ -1,3 +1,5 @@
+> **Historical audit — 2026-11-03.** This is a dated survey, not current repository status. The later [REPOSITORY_AUDIT_2026-12-05.md](REPOSITORY_AUDIT_2026-12-05.md) supersedes it for current findings and priorities.
+
 # AI Open Source Engineer — Project Completion Survey
 
 **Survey date:** 2026-11-03  

@@ -1,7 +1,8 @@
 # AI Open Source Engineer — Product Requirements
 
 **Status:** Authoritative product requirements baseline  
-**Last updated:** 2026-11-03  
+**Last reviewed:** 2026-12-05  
+**Requirements baseline last changed:** 2026-11-03  
 **Repository:** `thakareatharv49-svg/AI-OpenSource-Engineer-`
 
 ## Product vision
