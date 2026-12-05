@@ -44,6 +44,19 @@ These are code-presence and automated-test observations. They do not prove that 
 - Production deployment, Redis operations, browser OAuth, and two-account acceptance remain open release gates.
 - Sandbox execution is disabled by default and is not a hardened multi-tenant execution service.
 
+## Dependency audit refresh during this revision
+
+The first PR #175 CI run exposed advisories that had been published after the last main-branch green run:
+- Frontend: `cross-spawn` 7.0.6 (critical/high Windows argument and command injection advisories) and `minimatch` 11.0.4 (high/moderate denial-of-service advisories).
+- Backend: `ws` 8.21.2 (high memory-exhaustion denial-of-service advisory).
+
+The repository's existing lockfile-refresh workflow was safely run on a refreshed security-remediation branch. It completed successfully with `npm audit fix --package-lock-only` followed by `npm audit` in both workspaces. The audited lockfile versions are now:
+- Frontend `cross-spawn@7.1.2`
+- Frontend `minimatch@11.0.10`
+- Backend `ws@8.23.1`
+
+Workflow run: `47532300682` (success). These regenerated lockfiles have been copied into PR #175 and must pass the full CI audit again on the updated PR head. This remediation uses semver-compatible lockfile updates; it does not suppress audit findings or force a major-version upgrade.
+
 ## Findings requiring engineering work
 
 ### P0 — Main branch protection does not enforce CI or review
