@@ -758,7 +758,7 @@ test("commit-proposal rejects an approved workflow after it is cancelled", async
   const approval = await createApprovedWorkflowForSession(session.id, changes, commitMessage);
   const cancelled = await originalFetchForTest(baseUrl + "/api/lifecycle/" + approval.workflowId, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", Cookie: "aose_session=" + session.id },
+    headers: { "Content-Type": "application/json", Cookie: "aose_session=" + session.id, Origin: "http://localhost:5173" },
     body: JSON.stringify({ state: "cancelled", expectedVersion: approval.version }),
   });
   assert.equal(cancelled.status, 200);
