@@ -55,3 +55,23 @@ test("rejects malformed GitHub issue records instead of returning incomplete iss
   assert.equal(result.issues.length, 0);
   assert.equal(result.excluded.malformed, 3);
 });
+
+test("rejects mismatched repository issue URLs and non-positive identifiers", () => {
+  const result = normalizeDiscoveredIssues([
+    { ...valid, id: 0 },
+    { ...valid, number: 0 },
+    { ...valid, html_url: "https://github.com/other/project/issues/12" },
+    { ...valid, repository_url: "https://api.github.com/repos/other/project" },
+  ], 180, now);
+  assert.equal(result.issues.length, 0);
+  assert.equal(result.excluded.malformed, 4);
+});
+
+test("deduplicates repeated GitHub issue IDs before AI selection", () => {
+  const result = normalizeDiscoveredIssues([
+    valid,
+    { ...valid, number: 99, title: "A repeated search record" },
+  ], 180, now);
+  assert.deepEqual(result.issues.map((issue) => issue.number), [12]);
+  assert.equal(result.excluded.duplicate, 1);
+});
