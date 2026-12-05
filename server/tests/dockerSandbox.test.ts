@@ -82,7 +82,7 @@ function createMockSpawn(mode: "pass" | "fail" | "timeout" | "large-output") {
   const spawnProcess = ((command: string, args: string[]) => {
     calls.push({ command, args });
     const child = new EventEmitter() as any;
-    if (args[0] === "kill") {
+    if (args[0] === "kill" || args[0] === "rm") {
       setImmediate(() => child.emit("close", 0));
       return child;
     }
@@ -184,5 +184,23 @@ testCase("sandbox cancellation requests container termination", async () => {
     files: [{ path: "package.json", content: '{"scripts":{"test":"node --test"}}' }],
   }, { spawnProcess, signal: controller.signal });
   assert.equal(result.status, "cancelled");
-  assert.ok(calls.some((args) => args[0] === "kill"));
+  assert.ok(calls.some((args) => args[0] === "rm" && args[1] === "-f"));
+});
+
+
+testCase("sandbox does not start Docker when cancellation is already requested", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let spawnCalls = 0;
+  const spawnProcess = (() => {
+    spawnCalls += 1;
+    throw new Error("Docker must not be invoked for a pre-cancelled run");
+  }) as typeof spawn;
+  const result = await runSandbox({
+    runtime: "node",
+    check: "test",
+    files: [{ path: "package.json", content: '{"scripts":{"test":"node --test"}}' }],
+  }, { spawnProcess, signal: controller.signal });
+  assert.equal(result.status, "cancelled");
+  assert.equal(spawnCalls, 0);
 });
