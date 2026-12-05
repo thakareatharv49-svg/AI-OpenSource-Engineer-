@@ -2,6 +2,10 @@
 
 An AI-assisted open-source contribution workflow that discovers issues, analyzes repository source, drafts and reviews concrete file changes, and prepares a contribution in a fork. **A person must approve the contribution, and creating the pull request remains a separate, explicit action.**
 
+## Project status and engineering audit
+
+The current implementation status, verified CI/security evidence, open engineering findings, and next workstreams are maintained in the [repository-wide audit](docs/REPOSITORY_AUDIT_2026-12-05.md), [project context](docs/PROJECT_CONTEXT.md), and [implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md). The project remains a loopback-only prototype; live OAuth, real multi-account isolation, production Redis, and full real-repository contribution acceptance are not yet certified.
+
 ## Features
 
 - Discover open GitHub issues labelled `good-first-issue`
