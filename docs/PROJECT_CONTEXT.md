@@ -1,6 +1,6 @@
 # AI Open Source Engineer — Project Context Snapshot
 
-**Snapshot date:** 2026-11-06 (UTC)  
+**Snapshot date:** 2026-12-05 (UTC)  
 **Repository:** https://github.com/thakareatharv49-svg/AI-OpenSource-Engineer-  
 **Default branch:** `main`  
 **Purpose:** Preserve durable project state so future sessions resume from verified repository facts rather than chat history alone.
@@ -131,3 +131,16 @@ Implemented in the current worktree/PR branch:
 - Added `docs/issue-and-repository-intelligence.md` and linked it from README.
 
 Known limits: language/framework facets are not yet a dedicated verified filter; issue-search payloads do not exhaustively identify linked PRs; assignment/claim labels are heuristics; large repositories are analyzed from a bounded sample. The automated implementation/test scope is complete and merged. Live GitHub API behavior and representative public/private repository analysis remain integration acceptance checks and are not proven by mocked/unit tests.
+
+
+## Repository-wide revision — 2026-12-05
+
+The current repository-wide audit is recorded in [REPOSITORY_AUDIT_2026-12-05.md](./REPOSITORY_AUDIT_2026-12-05.md). It supersedes older dated status summaries where they conflict. Audited main commit: `179c5dd185d9314e6ea274701358f75bf9529844`. Main push CI `42161258964` and CodeQL `42161258971` passed on that exact commit. No open PRs were present at audit time.
+
+**Current part disposition:** Part 1 remains substantially complete pending ruleset administration; Part 2 automated auth/session/isolation scope is complete but live OAuth/two-account/Redis acceptance remains; Part 3 automated issue/repository intelligence scope is complete; Part 4 is not complete and must fix upstream-base selection and commit attribution verification. Part 5 has PR identity checks and owner-review request code but still needs duplicate-PR retry reconciliation. Production/non-loopback deployment remains blocked.
+
+**Security follow-up:** the sandbox's process-global active run is not bound to its initiating GitHub login. Keep `SANDBOX_ENABLED=false` until cross-account cancellation ownership is enforced and tested.
+
+**Repository hygiene:** October 14–15 context files and the root October 15 milestone log are historical archives; this file is the only current handoff. The 158-branch inventory must be classified against PR/merge history before deleting any branches.
+
+**Next engineering sequence:** sandbox ownership isolation, Part 4 upstream-base correctness and commit attribution, Part 5 duplicate-PR retry handling, then live provider acceptance and ruleset hardening.
