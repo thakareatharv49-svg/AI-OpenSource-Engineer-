@@ -126,7 +126,7 @@ const githubHeaders = (token: string) => ({
 });
 
 type ForkCheck =
-  | { ok: true; login: string; parentFullName: string }
+  | { ok: true; login: string; userId?: number; parentFullName: string }
   | { ok: false; status: number; error: string };
 
 async function verifyAuthenticatedFork(
@@ -140,7 +140,7 @@ async function verifyAuthenticatedFork(
     return { ok: false, status: 502, error: "Unable to verify the GitHub account for this operation." };
   }
 
-  const user = (await userResponse.json()) as { login?: string };
+  const user = (await userResponse.json()) as { login?: string; id?: number };
   if (!user.login || user.login.toLowerCase() !== owner.toLowerCase()) {
     return { ok: false, status: 403, error: "Write operations are allowed only on a repository owned by the authenticated GitHub account." };
   }
@@ -166,7 +166,7 @@ async function verifyAuthenticatedFork(
     return { ok: false, status: 403, error: "For safety, branch creation and file commits are restricted to a fork of an upstream repository." };
   }
 
-  return { ok: true, login: user.login, parentFullName: repository.parent.full_name };
+  return { ok: true, login: user.login, userId: Number.isSafeInteger(user.id) && Number(user.id) > 0 ? Number(user.id) : undefined, parentFullName: repository.parent.full_name };
 }
 
 export type UpstreamBranchResolution =
@@ -574,6 +574,13 @@ router.post("/commit-proposal", async (req, res) => {
       });
     }
 
+    if (!forkCheck.userId) {
+      return res.status(502).json({ error: "GitHub did not return a verified numeric account ID; refusing to create an unattributed commit.", code: "COMMIT_IDENTITY_UNAVAILABLE", branchUnchanged: true });
+    }
+    const commitIdentity = {
+      name: forkCheck.login,
+      email: `${forkCheck.userId}+${forkCheck.login}@users.noreply.github.com`,
+    };
     const newCommitResponse = await fetch(`${apiBase}/git/commits`, {
       method: "POST",
       headers,
@@ -581,12 +588,31 @@ router.post("/commit-proposal", async (req, res) => {
         message: `${commitMessage.trim()}\n\n[ai-ose-proposal:${proposalIdempotencyKey}]`,
         tree: treeData.sha,
         parents: [parentSha],
+        author: commitIdentity,
+        committer: commitIdentity,
       }),
     });
     const newCommitData = await newCommitResponse.json();
     if (!newCommitResponse.ok || typeof newCommitData.sha !== "string") {
       return res.status(newCommitResponse.status || 502).json({
         error: newCommitData.message || "Unable to create the proposal commit",
+        branchUnchanged: true,
+      });
+    }
+
+    // Verify GitHub stored the requested identity before advancing the branch ref.
+    const verifiedCommitResponse = await fetch(`${apiBase}/git/commits/${encodeURIComponent(newCommitData.sha)}`, { headers });
+    const verifiedCommit = await verifiedCommitResponse.json() as {
+      commit?: { author?: { name?: string; email?: string }; committer?: { name?: string; email?: string } };
+    };
+    const identityMatches = verifiedCommit.commit?.author?.name === commitIdentity.name &&
+      verifiedCommit.commit?.author?.email?.toLowerCase() === commitIdentity.email.toLowerCase() &&
+      verifiedCommit.commit?.committer?.name === commitIdentity.name &&
+      verifiedCommit.commit?.committer?.email?.toLowerCase() === commitIdentity.email.toLowerCase();
+    if (!verifiedCommitResponse.ok || !identityMatches) {
+      return res.status(502).json({
+        error: "GitHub did not confirm the requested author and committer identity. The branch was not advanced.",
+        code: "COMMIT_IDENTITY_VERIFICATION_FAILED",
         branchUnchanged: true,
       });
     }
