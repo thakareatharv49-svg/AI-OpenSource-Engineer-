@@ -152,12 +152,23 @@ export async function runSandbox(
     Math.max(1_000, Number.isFinite(request.timeoutMs) ? Number(request.timeoutMs) : 30_000),
   );
   const startedAt = Date.now();
-  if (dependencies.signal?.aborted) return { status: "cancelled", exitCode: null, durationMs: 0, stdout: "", stderr: "", outputTruncated: false, summary: "Sandbox check was cancelled before it started." };
+  const cancelledResult = (): SandboxResult => ({
+    status: "cancelled",
+    exitCode: null,
+    durationMs: Date.now() - startedAt,
+    stdout: "",
+    stderr: "",
+    outputTruncated: false,
+    summary: "Sandbox check was cancelled before execution completed.",
+  });
+  if (dependencies.signal?.aborted) return cancelledResult();
   let workspace = "";
   try {
     workspace = await mkdtemp(path.join(os.tmpdir(), "ai-oss-sandbox-"));
     await chmod(workspace, 0o777);
+    if (dependencies.signal?.aborted) return cancelledResult();
     for (const file of request.files) {
+      if (dependencies.signal?.aborted) return cancelledResult();
       const destination = path.resolve(workspace, ...file.path.split("/"));
       if (!destination.startsWith(workspace + path.sep)) {
         throw new Error("Unsafe workspace path.");
@@ -167,6 +178,8 @@ export async function runSandbox(
       await writeFile(destination, file.content, { encoding: "utf8", mode: 0o666, flag: "wx" });
       await chmod(destination, 0o666);
     }
+    // Do not start a container if cancellation arrived while staging files.
+    if (dependencies.signal?.aborted) return cancelledResult();
 
     const containerName = "ai-oss-sandbox-" + randomUUID();
     const args = buildSandboxDockerArgs(workspace, request);
@@ -187,14 +200,21 @@ export async function runSandbox(
         dependencies.signal?.removeEventListener("abort", onAbort);
         resolve(value);
       };
+      let cleanupStarted = false;
+      const cleanupContainer = () => {
+        if (cleanupStarted || settled) return;
+        cleanupStarted = true;
+        // Remove by the unpredictable per-run name after the docker CLI exits.
+        // `docker rm -f` also handles containers that started just before cancellation.
+        const remover = spawnProcess("docker", ["rm", "-f", containerName], { stdio: "ignore", windowsHide: true });
+        remover.on("error", () => finish({ code: null, stdout, stderr, timedOut, cancelled, truncated }));
+        remover.on("close", () => finish({ code: null, stdout, stderr, timedOut, cancelled, truncated }));
+      };
       const terminate = (reason: "timed_out" | "cancelled") => {
         if (settled || timedOut || cancelled) return;
         timedOut = reason === "timed_out";
         cancelled = reason === "cancelled";
         child.kill("SIGKILL");
-        const killer = spawnProcess("docker", ["kill", containerName], { stdio: "ignore", windowsHide: true });
-        killer.on("error", () => finish({ code: null, stdout, stderr, timedOut, cancelled, truncated }));
-        killer.on("close", () => finish({ code: null, stdout, stderr, timedOut, cancelled, truncated }));
       };
       const onAbort = () => terminate("cancelled");
       timer = setTimeout(() => terminate("timed_out"), timeoutMs);
@@ -215,7 +235,11 @@ export async function runSandbox(
         reject(error);
       });
       child.on("close", (code) => {
-        if (!timedOut && !cancelled) finish({ code, stdout, stderr, timedOut, cancelled, truncated });
+        if (timedOut || cancelled) {
+          cleanupContainer();
+          return;
+        }
+        finish({ code, stdout, stderr, timedOut, cancelled, truncated });
       });
     });
 
