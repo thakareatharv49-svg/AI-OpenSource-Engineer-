@@ -321,7 +321,7 @@ test("POST /api/github/commit-proposal writes every proposed file in one branch 
     const body = typeof init.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
     calls.push({ method, path: url.pathname, body });
 
-    if (url.pathname === "/user") return jsonResponse({ login: "contributor" });
+    if (url.pathname === "/user") return jsonResponse({ login: "contributor", id: 123456 });
     if (url.pathname === "/repos/contributor/demo-fork") {
       return jsonResponse({
         full_name: "contributor/demo-fork",
@@ -347,7 +347,14 @@ test("POST /api/github/commit-proposal writes every proposed file in one branch 
     if (url.pathname.endsWith("/git/commits") && method === "POST") {
       assert.deepEqual(body?.parents, ["parent-commit"]);
       assert.equal(body?.tree, "proposal-tree");
+      const identity = { name: "contributor", email: "123456+contributor@users.noreply.github.com" };
+      assert.deepEqual(body?.author, identity);
+      assert.deepEqual(body?.committer, identity);
       return jsonResponse({ sha: "proposal-commit", html_url: "https://github.com/contributor/demo-fork/commit/proposal-commit" });
+    }
+    if (url.pathname.endsWith("/git/commits/proposal-commit")) {
+      const identity = { name: "contributor", email: "123456+contributor@users.noreply.github.com" };
+      return jsonResponse({ commit: { author: identity, committer: identity } });
     }
     if (url.pathname.endsWith("/git/refs/heads/ai-contribution-test") && method === "PATCH") {
       assert.deepEqual(body, { sha: "proposal-commit", force: false });
@@ -585,7 +592,7 @@ test("atomic commit retry recognizes the proposal trailer and does not create a 
     const url = String(input);
     const method = init?.method ?? "GET";
     calls.push(method + " " + url);
-    if (url === "https://api.github.com/user") return githubJson({ login: "commit-retry-user" });
+    if (url === "https://api.github.com/user") return githubJson({ login: "commit-retry-user", id: 987654 });
     if (url === "https://api.github.com/repos/commit-retry-user/project-fork") {
       return githubJson({ full_name: "commit-retry-user/project-fork", fork: true, parent: { full_name: "upstream/project" } });
     }
