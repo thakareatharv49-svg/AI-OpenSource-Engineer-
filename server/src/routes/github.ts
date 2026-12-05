@@ -169,6 +169,35 @@ async function verifyAuthenticatedFork(
   return { ok: true, login: user.login, parentFullName: repository.parent.full_name };
 }
 
+export type UpstreamBranchResolution =
+  | { ok: true; sha: string }
+  | { ok: false; status: number; error: string };
+
+export async function resolveCanonicalUpstreamBranch(
+  token: string,
+  upstreamFullName: string,
+  baseBranch: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<UpstreamBranchResolution> {
+  const parts = upstreamFullName.split("/");
+  if (parts.length !== 2 || !isValidRepositoryPart(parts[0]) || !isValidRepositoryPart(parts[1]) || !isValidGitRef(baseBranch)) {
+    return { ok: false, status: 400, error: "Invalid canonical upstream or base branch." };
+  }
+  const response = await fetchImpl(
+    `https://api.github.com/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
+    { headers: githubHeaders(token), signal: AbortSignal.timeout(10_000) },
+  );
+  const data = await response.json() as { object?: { sha?: unknown }; message?: unknown };
+  if (!response.ok || typeof data.object?.sha !== "string") {
+    return {
+      ok: false,
+      status: response.status || 502,
+      error: typeof data.message === "string" ? data.message : "Unable to resolve the base branch on the canonical upstream.",
+    };
+  }
+  return { ok: true, sha: data.object.sha };
+}
+
 /* ---------------- Get Repository Information ---------------- */
 
 router.get("/repository/:owner/:repo", async (req, res) => {
@@ -269,22 +298,14 @@ router.post("/branch", async (req, res) => {
 
     // Resolve the approved base from the canonical upstream, never from a
     // potentially stale fork branch.
-    const upstream = forkCheck.parentFullName.split("/");
-    if (upstream.length !== 2 || !isValidRepositoryPart(upstream[0]) || !isValidRepositoryPart(upstream[1])) {
-      return res.status(502).json({ error: "The fork has an invalid upstream repository identity." });
-    }
-    const upstreamBaseResponse = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(upstream[0])}/${encodeURIComponent(upstream[1])}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
-      { headers }
-    );
-    const upstreamBaseData = await upstreamBaseResponse.json();
-    if (!upstreamBaseResponse.ok || typeof upstreamBaseData.object?.sha !== "string") {
-      return res.status(upstreamBaseResponse.status || 502).json({
-        error: upstreamBaseData.message || "Failed to resolve the requested base branch on the canonical upstream.",
+    const upstreamBase = await resolveCanonicalUpstreamBranch(token, forkCheck.parentFullName, baseBranch);
+    if (!upstreamBase.ok) {
+      return res.status(upstreamBase.status).json({
+        error: upstreamBase.error,
         code: "UPSTREAM_BASE_NOT_FOUND",
       });
     }
-    const baseSha: string = upstreamBaseData.object.sha;
+    const baseSha = upstreamBase.sha;
 
     // A matching pre-existing branch is safe to reuse; a stale or divergent
     // branch is never overwritten automatically.
