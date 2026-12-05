@@ -36,13 +36,13 @@ test("rejects malformed repository, controls, unsupported sort, and unbounded pa
 test("keeps only open, unlocked, non-duplicate, unclaimed, fresh issues", () => {
   const items = [
     valid,
-    { ...valid, id: 2, number: 13, locked: true },
-    { ...valid, id: 3, number: 14, labels: [{ name: "duplicate" }] },
-    { ...valid, id: 4, number: 15, assignees: [{ login: "someone" }] },
-    { ...valid, id: 5, number: 16, updated_at: "2025-01-01T00:00:00Z" },
-    { ...valid, id: 6, number: 17, state: "closed" },
-    { ...valid, id: 7, number: 18, pull_request: { url: "https://api.github.com/repos/example/project/pulls/18" } },
-    { ...valid, id: 8, number: 19, labels: [{ name: "in progress" }] },
+    { ...valid, id: 2, number: 13, html_url: "https://github.com/example/project/issues/13", locked: true },
+    { ...valid, id: 3, number: 14, html_url: "https://github.com/example/project/issues/14", labels: [{ name: "duplicate" }] },
+    { ...valid, id: 4, number: 15, html_url: "https://github.com/example/project/issues/15", assignees: [{ login: "someone" }] },
+    { ...valid, id: 5, number: 16, html_url: "https://github.com/example/project/issues/16", updated_at: "2025-01-01T00:00:00Z" },
+    { ...valid, id: 6, number: 17, html_url: "https://github.com/example/project/issues/17", state: "closed" },
+    { ...valid, id: 7, number: 18, html_url: "https://github.com/example/project/issues/18", pull_request: { url: "https://api.github.com/repos/example/project/pulls/18" } },
+    { ...valid, id: 8, number: 19, html_url: "https://github.com/example/project/issues/19", labels: [{ name: "in progress" }] },
   ];
   const result = normalizeDiscoveredIssues(items, 180, now);
   assert.deepEqual(result.issues.map((issue) => issue.number), [12]);
@@ -54,4 +54,24 @@ test("rejects malformed GitHub issue records instead of returning incomplete iss
   const result = normalizeDiscoveredIssues([{ ...valid, html_url: "javascript:alert(1)" }, { ...valid, id: "1" }, null as unknown as typeof valid], 180, now);
   assert.equal(result.issues.length, 0);
   assert.equal(result.excluded.malformed, 3);
+});
+
+test("rejects mismatched repository issue URLs and non-positive identifiers", () => {
+  const result = normalizeDiscoveredIssues([
+    { ...valid, id: 0 },
+    { ...valid, number: 0 },
+    { ...valid, html_url: "https://github.com/other/project/issues/12" },
+    { ...valid, repository_url: "https://api.github.com/repos/other/project" },
+  ], 180, now);
+  assert.equal(result.issues.length, 0);
+  assert.equal(result.excluded.malformed, 4);
+});
+
+test("deduplicates repeated GitHub issue IDs before AI selection", () => {
+  const result = normalizeDiscoveredIssues([
+    valid,
+    { ...valid, number: 99, html_url: "https://github.com/example/project/issues/99", title: "A repeated search record" },
+  ], 180, now);
+  assert.deepEqual(result.issues.map((issue) => issue.number), [12]);
+  assert.equal(result.excluded.duplicate, 1);
 });
