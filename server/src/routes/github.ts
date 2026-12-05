@@ -798,6 +798,8 @@ router.post("/pull-request", async (req, res) => {
       }
     }
 
+    if (!data) return res.status(502).json({ error: "Unable to verify or create the pull request.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
+
     // Validate the minimum PR identity fields before persisting or requesting review.
     if (!Number.isInteger(data.number) || data.number < 1 || typeof data.html_url !== "string" ||
         typeof data.state !== "string" || typeof data.created_at !== "string") {
