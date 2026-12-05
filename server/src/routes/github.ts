@@ -775,7 +775,7 @@ router.post("/pull-request", async (req, res) => {
     const pullsHeaders = githubHeaders(token);
     const headRefName = headBranch.split(":").slice(1).join(":");
     const listMatchingPullRequests = async () => {
-      const query = new URLSearchParams({ state: "all", head: headOwner + ":" + headRefName, base: baseBranch, per_page: "100" });
+      const query = new URLSearchParams({ state: "open", head: headOwner + ":" + headRefName, base: baseBranch, per_page: "100" });
       const listResponse = await fetch(pullsUrl + "?" + query.toString(), { headers: pullsHeaders, signal: AbortSignal.timeout(10_000) });
       if (!listResponse.ok) throw new Error("Unable to verify existing pull requests.");
       const items = await listResponse.json() as Array<Record<string, any>>;
@@ -809,17 +809,29 @@ router.post("/pull-request", async (req, res) => {
         alreadyExists = true;
       }
       if (!data && response) {
-        const responseData = await response.json().catch(() => ({})) as { message?: string };
-        if (!response.ok) {
+        let responseData: Record<string, any> | null = null;
+        try {
+          responseData = await response.json() as Record<string, any>;
+        } catch {
+          // A successful HTTP status with an unreadable body is still an ambiguous
+          // outcome: GitHub may have created the PR, so reconcile before returning.
+        }
+        if (!response.ok || !responseData || !Number.isInteger(responseData.number) ||
+            typeof responseData.html_url !== "string") {
           try {
             data = await listMatchingPullRequests();
           } catch {
-            return res.status(502).json({ error: "GitHub rejected the request and duplicate reconciliation failed. Inspect the upstream repository before retrying.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
+            return res.status(502).json({ error: "GitHub's create response could not be verified and reconciliation failed. Inspect the upstream repository before retrying.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
           }
-          if (!data) return res.status(response.status).json({ error: responseData.message || "Failed to create pull request" });
+          if (!data) {
+            if (response.ok || !responseData) {
+              return res.status(502).json({ error: "GitHub's pull request creation outcome could not be verified. Inspect the upstream repository before retrying.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
+            }
+            return res.status(response.status).json({ error: responseData.message || "Failed to create pull request" });
+          }
           alreadyExists = true;
         } else {
-          data = responseData as Record<string, any>;
+          data = responseData;
         }
       }
     }
