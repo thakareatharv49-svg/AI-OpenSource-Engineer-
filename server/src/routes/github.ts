@@ -745,31 +745,44 @@ router.post("/pull-request", async (req, res) => {
       return res.status(403).json({ error: "The head branch does not contain the exact approved proposal commit.", code: "APPROVED_COMMIT_MISMATCH" });
     }
 
-    const response = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls`,
-      {
-        method: "POST",
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${token}`,
-          "User-Agent": "AI-OpenSource-Engineer",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          title,
-          body: body || "",
-          head: headBranch,
-          base: baseBranch,
-        }),
+    const pullsUrl = "https://api.github.com/repos/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repo) + "/pulls";
+    const pullsHeaders = githubHeaders(token);
+    const headRefName = headBranch.split(":").slice(1).join(":");
+    const listMatchingPullRequests = async () => {
+      const query = new URLSearchParams({ state: "all", head: headOwner + ":" + headRefName, base: baseBranch, per_page: "100" });
+      const listResponse = await fetch(pullsUrl + "?" + query.toString(), { headers: pullsHeaders, signal: AbortSignal.timeout(10_000) });
+      if (!listResponse.ok) return null;
+      const items = await listResponse.json() as Array<Record<string, any>>;
+      if (!Array.isArray(items)) return null;
+      return items.find(item => item.head?.ref === headRefName &&
+        item.head?.repo?.full_name?.toLowerCase() === (headOwner + "/" + headRepository).toLowerCase() &&
+        item.base?.ref === baseBranch &&
+        item.base?.repo?.full_name?.toLowerCase() === canonicalUpstream.toLowerCase()) ?? null;
+    };
+
+    // Reconcile before creating: a previous request may have succeeded even if its response was lost.
+    let data = await listMatchingPullRequests();
+    let alreadyExists = Boolean(data);
+    if (!data) {
+      let response: Response | null = null;
+      try {
+        response = await fetch(pullsUrl, { method: "POST", headers: { ...pullsHeaders, "Content-Type": "application/json" },
+          body: JSON.stringify({ title, body: body || "", head: headBranch, base: baseBranch }), signal: AbortSignal.timeout(15_000) });
+      } catch {
+        data = await listMatchingPullRequests();
+        if (!data) return res.status(502).json({ error: "The pull request outcome is unknown. Inspect the upstream repository before retrying.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
+        alreadyExists = true;
       }
-    );
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      return res.status(response.status).json({
-        error: data.message || "Failed to create pull request",
-      });
+      if (!data && response) {
+        const responseData = await response.json().catch(() => ({})) as { message?: string };
+        if (!response.ok) {
+          data = await listMatchingPullRequests();
+          if (!data) return res.status(response.status).json({ error: responseData.message || "Failed to create pull request" });
+          alreadyExists = true;
+        } else {
+          data = responseData as Record<string, any>;
+        }
+      }
     }
 
     // Validate the minimum PR identity fields before persisting or requesting review.
@@ -820,11 +833,14 @@ router.post("/pull-request", async (req, res) => {
     }
 
     return res.status(201).json({
-      message: reviewerRequest.status === "requested"
-        ? "Pull request created and upstream owner review request confirmed by GitHub."
-        : reviewerRequest.status === "skipped_contributor_is_owner"
-          ? "Pull request created. No self-review was requested because the contributor is the upstream owner."
-          : "Pull request created, but GitHub did not confirm the upstream owner review request.",
+      message: alreadyExists
+        ? "An existing matching pull request was found and reused; no duplicate was created."
+        : reviewerRequest.status === "requested"
+          ? "Pull request created and upstream owner review request confirmed by GitHub."
+          : reviewerRequest.status === "skipped_contributor_is_owner"
+            ? "Pull request created. No self-review was requested because the contributor is the upstream owner."
+            : "Pull request created, but GitHub did not confirm the upstream owner review request.",
+      alreadyExists,
       pullRequest: { number: data.number, title: data.title, state: data.state, htmlUrl: data.html_url, headBranch: data.head?.ref, baseBranch: data.base?.ref },
       reviewerRequest,
     });
