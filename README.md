@@ -50,7 +50,7 @@ npm install
 npm run dev
 ```
 
-The API runs on `http://localhost:5000` by default and binds to `127.0.0.1` for local-only access. `CLIENT_ORIGINS` controls the allowed browser origins; keep it limited to trusted frontend URLs. Set `PORT` or `HOST` only when needed. Do not expose this token-backed API to the public internet without adding user authentication and HTTPS.
+The API runs on `http://localhost:5000` by default and binds to `127.0.0.1` for local-only access. GitHub OAuth authentication and per-user session handling are implemented, but this does **not** make the service approved for public deployment: the server deliberately rejects non-loopback binding until live multi-account, shared-store, and deployment security acceptance is complete. `CLIENT_ORIGINS` controls allowed browser origins; keep it limited to trusted frontend URLs. Do not weaken the loopback guard or expose this token-backed API publicly as a workaround.
 
 ### 2. Configure and start the frontend
 
