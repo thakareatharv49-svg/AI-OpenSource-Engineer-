@@ -751,9 +751,9 @@ router.post("/pull-request", async (req, res) => {
     const listMatchingPullRequests = async () => {
       const query = new URLSearchParams({ state: "all", head: headOwner + ":" + headRefName, base: baseBranch, per_page: "100" });
       const listResponse = await fetch(pullsUrl + "?" + query.toString(), { headers: pullsHeaders, signal: AbortSignal.timeout(10_000) });
-      if (!listResponse.ok) return null;
+      if (!listResponse.ok) throw new Error("Unable to verify existing pull requests.");
       const items = await listResponse.json() as Array<Record<string, any>>;
-      if (!Array.isArray(items)) return null;
+      if (!Array.isArray(items)) throw new Error("GitHub returned an invalid pull request list.");
       return items.find(item => item.head?.ref === headRefName &&
         item.head?.repo?.full_name?.toLowerCase() === (headOwner + "/" + headRepository).toLowerCase() &&
         item.base?.ref === baseBranch &&
@@ -761,7 +761,12 @@ router.post("/pull-request", async (req, res) => {
     };
 
     // Reconcile before creating: a previous request may have succeeded even if its response was lost.
-    let data = await listMatchingPullRequests();
+    let data: Record<string, any> | null;
+    try {
+      data = await listMatchingPullRequests();
+    } catch {
+      return res.status(502).json({ error: "Unable to check for an existing pull request. No create request was sent.", code: "PULL_REQUEST_PREFLIGHT_FAILED", retryable: true });
+    }
     let alreadyExists = Boolean(data);
     if (!data) {
       let response: Response | null = null;
@@ -769,14 +774,22 @@ router.post("/pull-request", async (req, res) => {
         response = await fetch(pullsUrl, { method: "POST", headers: { ...pullsHeaders, "Content-Type": "application/json" },
           body: JSON.stringify({ title, body: body || "", head: headBranch, base: baseBranch }), signal: AbortSignal.timeout(15_000) });
       } catch {
-        data = await listMatchingPullRequests();
+        try {
+          data = await listMatchingPullRequests();
+        } catch {
+          return res.status(502).json({ error: "The pull request outcome is unknown. Inspect the upstream repository before retrying.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
+        }
         if (!data) return res.status(502).json({ error: "The pull request outcome is unknown. Inspect the upstream repository before retrying.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
         alreadyExists = true;
       }
       if (!data && response) {
         const responseData = await response.json().catch(() => ({})) as { message?: string };
         if (!response.ok) {
-          data = await listMatchingPullRequests();
+          try {
+            data = await listMatchingPullRequests();
+          } catch {
+            return res.status(502).json({ error: "GitHub rejected the request and duplicate reconciliation failed. Inspect the upstream repository before retrying.", code: "PULL_REQUEST_OUTCOME_UNKNOWN", retryable: true });
+          }
           if (!data) return res.status(response.status).json({ error: responseData.message || "Failed to create pull request" });
           alreadyExists = true;
         } else {
