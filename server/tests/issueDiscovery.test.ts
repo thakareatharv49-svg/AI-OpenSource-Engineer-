@@ -70,7 +70,7 @@ test("rejects mismatched repository issue URLs and non-positive identifiers", ()
 test("deduplicates repeated GitHub issue IDs before AI selection", () => {
   const result = normalizeDiscoveredIssues([
     valid,
-    { ...valid, number: 99, title: "A repeated search record" },
+    { ...valid, number: 99, html_url: "https://github.com/example/project/issues/99", title: "A repeated search record" },
   ], 180, now);
   assert.deepEqual(result.issues.map((issue) => issue.number), [12]);
   assert.equal(result.excluded.duplicate, 1);
