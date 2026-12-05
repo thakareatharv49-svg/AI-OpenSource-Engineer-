@@ -1,3 +1,5 @@
+> **Historical snapshot — last verified 2026-10-15.** Superseded by [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) and [REPOSITORY_AUDIT_2026-12-05.md](REPOSITORY_AUDIT_2026-12-05.md). Retained for milestone history only; do not use its next-action instructions as current state.
+
 # AI Open Source Engineer — Working Context Snapshot
 
 Last verified: 2026-10-15 18:38 UTC
