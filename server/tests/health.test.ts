@@ -521,7 +521,7 @@ test("branch retry safely reuses a branch only when it still points at the reque
     const body = await response.json() as { reused?: boolean; branch?: { sha?: string } };
     assert.equal(body.reused, true);
     assert.equal(body.branch?.sha, "base-sha-123");
-    assert.equal(calls.filter(call => call.includes("/git/refs") && call.startsWith("POST")).length, 1);
+    assert.equal(calls.filter(call => call.includes("/git/refs") && call.startsWith("POST")).length, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }

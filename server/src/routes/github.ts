@@ -169,6 +169,35 @@ async function verifyAuthenticatedFork(
   return { ok: true, login: user.login, parentFullName: repository.parent.full_name };
 }
 
+export type UpstreamBranchResolution =
+  | { ok: true; sha: string }
+  | { ok: false; status: number; error: string };
+
+export async function resolveCanonicalUpstreamBranch(
+  token: string,
+  upstreamFullName: string,
+  baseBranch: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<UpstreamBranchResolution> {
+  const parts = upstreamFullName.split("/");
+  if (parts.length !== 2 || !isValidRepositoryPart(parts[0]) || !isValidRepositoryPart(parts[1]) || !isValidGitRef(baseBranch)) {
+    return { ok: false, status: 400, error: "Invalid canonical upstream or base branch." };
+  }
+  const response = await fetchImpl(
+    `https://api.github.com/repos/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
+    { headers: githubHeaders(token), signal: AbortSignal.timeout(10_000) },
+  );
+  const data = await response.json() as { object?: { sha?: unknown }; message?: unknown };
+  if (!response.ok || typeof data.object?.sha !== "string") {
+    return {
+      ok: false,
+      status: response.status || 502,
+      error: typeof data.message === "string" ? data.message : "Unable to resolve the base branch on the canonical upstream.",
+    };
+  }
+  return { ok: true, sha: data.object.sha };
+}
+
 /* ---------------- Get Repository Information ---------------- */
 
 router.get("/repository/:owner/:repo", async (req, res) => {
@@ -267,25 +296,49 @@ router.post("/branch", async (req, res) => {
       "User-Agent": "AI-OpenSource-Engineer",
     };
 
-    // Get the base branch reference
-    const baseResponse = await fetch(
-      `https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
+    // Resolve the approved base from the canonical upstream, never from a
+    // potentially stale fork branch.
+    const upstreamBase = await resolveCanonicalUpstreamBranch(token, forkCheck.parentFullName, baseBranch);
+    if (!upstreamBase.ok) {
+      return res.status(upstreamBase.status).json({
+        error: upstreamBase.error,
+        code: "UPSTREAM_BASE_NOT_FOUND",
+      });
+    }
+    const baseSha = upstreamBase.sha;
+
+    // A matching pre-existing branch is safe to reuse; a stale or divergent
+    // branch is never overwritten automatically.
+    const existingRefResponse = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${encodeURIComponent(branchName)}`,
       { headers }
     );
-
-    const baseData = await baseResponse.json();
-
-    if (!baseResponse.ok) {
-      return res.status(baseResponse.status).json({
-        error: baseData.message || "Failed to find base branch",
+    if (existingRefResponse.ok) {
+      const existingRef = await existingRefResponse.json();
+      if (existingRef.object?.sha === baseSha) {
+        return res.status(200).json({
+          message: "Branch already exists at the exact canonical upstream base; safely reusing it",
+          branch: { name: branchName, sha: baseSha, ref: existingRef.ref },
+          upstream: forkCheck.parentFullName,
+          reused: true,
+        });
+      }
+      return res.status(409).json({
+        error: "The branch already exists at a different commit. It was left unchanged; inspect or explicitly reconcile it before retrying.",
+        code: "BRANCH_BASE_MISMATCH",
+        retryable: false,
+      });
+    }
+    if (existingRefResponse.status !== 404) {
+      return res.status(existingRefResponse.status).json({
+        error: "Unable to verify whether the requested branch already exists.",
+        retryable: existingRefResponse.status >= 500,
       });
     }
 
-    const baseSha = baseData.object.sha;
-
-    // Create the new branch
+    // Create the fork branch at the exact upstream commit SHA.
     const branchResponse = await fetch(
-      `https://api.github.com/repos/${owner}/${repo}/git/refs`,
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/refs`,
       {
         method: "POST",
         headers: {
@@ -306,7 +359,7 @@ router.post("/branch", async (req, res) => {
         // The create request may have succeeded even if the client lost its response.
         // Reuse only an existing branch still at the exact requested base; never overwrite it.
         const existingRefResponse = await fetch(
-          `https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branchName)}`,
+          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${encodeURIComponent(branchName)}`,
           { headers }
         );
         if (existingRefResponse.ok) {
@@ -315,6 +368,7 @@ router.post("/branch", async (req, res) => {
             return res.status(200).json({
               message: "Branch already exists at the requested base; safely reusing it",
               branch: { name: branchName, sha: baseSha, ref: existingRef.ref },
+              upstream: forkCheck.parentFullName,
               reused: true,
             });
           }
@@ -337,6 +391,7 @@ router.post("/branch", async (req, res) => {
         sha: baseSha,
         ref: branchData.ref,
       },
+      upstream: forkCheck.parentFullName,
       reused: false,
     });
   } catch (error) {
