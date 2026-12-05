@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import testCase from "node:test";
-import { selectSandboxSnapshotCandidates } from "../src/routes/sandbox.js";
+import { canCancelSandboxRun, selectSandboxSnapshotCandidates } from "../src/routes/sandbox.js";
 
 testCase("snapshot prioritizes manifests and tests while excluding secrets and generated files", () => {
   const selected = selectSandboxSnapshotCandidates([
@@ -37,4 +37,14 @@ testCase("snapshot candidates enforce file-count and file-size limits", () => {
   const selected = selectSandboxSnapshotCandidates(entries);
   assert.equal(selected.length, 80);
   assert.ok(!selected.some((file) => file.path === "src/too-large.ts"));
+});
+
+
+testCase("sandbox cancellation is restricted to the run owner", () => {
+  const run = { runId: "123e4567-e89b-42d3-a456-426614174000", ownerLogin: "OwnerUser" };
+  assert.equal(canCancelSandboxRun(run, run.runId, "owneruser"), true);
+  assert.equal(canCancelSandboxRun(run, run.runId, "another-user"), false);
+  assert.equal(canCancelSandboxRun(run, "123e4567-e89b-42d3-a456-426614174001", "OwnerUser"), false);
+  assert.equal(canCancelSandboxRun(null, run.runId, "OwnerUser"), false);
+  assert.equal(canCancelSandboxRun(run, run.runId, "  "), false);
 });
