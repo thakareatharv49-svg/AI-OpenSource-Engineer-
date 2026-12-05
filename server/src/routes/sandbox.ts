@@ -82,7 +82,7 @@ export function canCancelSandboxRun(
   activeRun: Pick<ActiveSandboxRun, "runId" | "ownerLogin"> | null,
   runId: string,
   requesterLogin: string,
-): boolean {
+): activeRun is Pick<ActiveSandboxRun, "runId" | "ownerLogin"> {
   return Boolean(activeRun && activeRun.runId === runId &&
     activeRun.ownerLogin.trim().toLowerCase() === requesterLogin.trim().toLowerCase());
 }
