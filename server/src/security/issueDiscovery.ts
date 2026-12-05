@@ -138,7 +138,6 @@ export function normalizeDiscoveredIssues(
     const stale = Date.parse(item.updated_at) < cutoff;
     if (stale) { excluded.stale += 1; continue; }
 
-    const repository = item.repository_url.replace("https://api.github.com/repos/", "");
     issues.push({
       id: item.id as number,
       number: item.number as number,
