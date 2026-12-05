@@ -79,10 +79,10 @@ async function fetchSandboxRepositorySnapshot(repository: string, token: string)
 export type ActiveSandboxRun = { runId: string; ownerLogin: string; controller: AbortController };
 
 export function canCancelSandboxRun(
-  activeRun: Pick<ActiveSandboxRun, "runId" | "ownerLogin"> | null,
+  activeRun: ActiveSandboxRun | null,
   runId: string,
   requesterLogin: string,
-): activeRun is Pick<ActiveSandboxRun, "runId" | "ownerLogin"> {
+): activeRun is ActiveSandboxRun {
   return Boolean(activeRun && activeRun.runId === runId &&
     activeRun.ownerLogin.trim().toLowerCase() === requesterLogin.trim().toLowerCase());
 }
