@@ -143,7 +143,7 @@ testCase("sandbox timeout requests container termination and reports timed_out",
   }, { spawnProcess: mock.spawnProcess });
 
   assert.equal(result.status, "timed_out");
-  assert.ok(mock.calls.some((call) => call.args[0] === "kill"));
+  assert.ok(mock.calls.some((call) => call.args[0] === "rm" && call.args[1] === "-f"));
 });
 
 
@@ -168,7 +168,7 @@ testCase("sandbox cancellation requests container termination", async () => {
   const spawnProcess = ((command: string, args: string[]) => {
     calls.push(args);
     const child = new EventEmitter() as any;
-    if (args[0] === "kill") {
+    if (args[0] === "kill" || args[0] === "rm") {
       setImmediate(() => child.emit("close", 0));
       return child;
     }
