@@ -267,25 +267,57 @@ router.post("/branch", async (req, res) => {
       "User-Agent": "AI-OpenSource-Engineer",
     };
 
-    // Get the base branch reference
-    const baseResponse = await fetch(
-      `https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
+    // Resolve the approved base from the canonical upstream, never from a
+    // potentially stale fork branch.
+    const upstream = forkCheck.parentFullName.split("/");
+    if (upstream.length !== 2 || !isValidRepositoryPart(upstream[0]) || !isValidRepositoryPart(upstream[1])) {
+      return res.status(502).json({ error: "The fork has an invalid upstream repository identity." });
+    }
+    const upstreamBaseResponse = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(upstream[0])}/${encodeURIComponent(upstream[1])}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
       { headers }
     );
+    const upstreamBaseData = await upstreamBaseResponse.json();
+    if (!upstreamBaseResponse.ok || typeof upstreamBaseData.object?.sha !== "string") {
+      return res.status(upstreamBaseResponse.status || 502).json({
+        error: upstreamBaseData.message || "Failed to resolve the requested base branch on the canonical upstream.",
+        code: "UPSTREAM_BASE_NOT_FOUND",
+      });
+    }
+    const baseSha: string = upstreamBaseData.object.sha;
 
-    const baseData = await baseResponse.json();
-
-    if (!baseResponse.ok) {
-      return res.status(baseResponse.status).json({
-        error: baseData.message || "Failed to find base branch",
+    // A matching pre-existing branch is safe to reuse; a stale or divergent
+    // branch is never overwritten automatically.
+    const existingRefResponse = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${encodeURIComponent(branchName)}`,
+      { headers }
+    );
+    if (existingRefResponse.ok) {
+      const existingRef = await existingRefResponse.json();
+      if (existingRef.object?.sha === baseSha) {
+        return res.status(200).json({
+          message: "Branch already exists at the exact canonical upstream base; safely reusing it",
+          branch: { name: branchName, sha: baseSha, ref: existingRef.ref },
+          upstream: forkCheck.parentFullName,
+          reused: true,
+        });
+      }
+      return res.status(409).json({
+        error: "The branch already exists at a different commit. It was left unchanged; inspect or explicitly reconcile it before retrying.",
+        code: "BRANCH_BASE_MISMATCH",
+        retryable: false,
+      });
+    }
+    if (existingRefResponse.status !== 404) {
+      return res.status(existingRefResponse.status).json({
+        error: "Unable to verify whether the requested branch already exists.",
+        retryable: existingRefResponse.status >= 500,
       });
     }
 
-    const baseSha = baseData.object.sha;
-
-    // Create the new branch
+    // Create the fork branch at the exact upstream commit SHA.
     const branchResponse = await fetch(
-      `https://api.github.com/repos/${owner}/${repo}/git/refs`,
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/refs`,
       {
         method: "POST",
         headers: {
@@ -306,7 +338,7 @@ router.post("/branch", async (req, res) => {
         // The create request may have succeeded even if the client lost its response.
         // Reuse only an existing branch still at the exact requested base; never overwrite it.
         const existingRefResponse = await fetch(
-          `https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branchName)}`,
+          `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/ref/heads/${encodeURIComponent(branchName)}`,
           { headers }
         );
         if (existingRefResponse.ok) {
@@ -315,6 +347,7 @@ router.post("/branch", async (req, res) => {
             return res.status(200).json({
               message: "Branch already exists at the requested base; safely reusing it",
               branch: { name: branchName, sha: baseSha, ref: existingRef.ref },
+              upstream: forkCheck.parentFullName,
               reused: true,
             });
           }
@@ -337,6 +370,7 @@ router.post("/branch", async (req, res) => {
         sha: baseSha,
         ref: branchData.ref,
       },
+      upstream: forkCheck.parentFullName,
       reused: false,
     });
   } catch (error) {
