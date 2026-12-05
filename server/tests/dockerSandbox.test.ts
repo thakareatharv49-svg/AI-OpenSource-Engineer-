@@ -174,7 +174,7 @@ testCase("sandbox cancellation requests container termination", async () => {
     }
     child.stdout = new PassThrough();
     child.stderr = new PassThrough();
-    child.kill = () => true;
+    child.kill = () => { setImmediate(() => child.emit("close", null)); return true; };
     setImmediate(() => controller.abort());
     return child;
   }) as typeof spawn;
