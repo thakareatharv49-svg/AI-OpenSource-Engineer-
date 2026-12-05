@@ -10,17 +10,13 @@ import { validateIssueSelectionResult } from "../security/issueSelection.js";
 import { enforceProposalReviewGate, validateCodeReviewResult } from "../security/codeReview.js";
 import { validateRepositoryAnalysisResult } from "../security/repositoryAnalysis.js";
 import { validateImplementationPlanResult } from "../security/implementationPlan.js";
+import { isValidRepositoryDefaultBranch, isValidRepositorySlug } from "../security/repositoryBranch.js";
 
 dotenv.config();
 
 const router = Router();
 
 /* ---------------- GitHub Repository Helper ---------------- */
-
-const isValidRepositorySlug = (value: unknown): value is string =>
-  typeof value === "string" &&
-  value.length <= 200 &&
-  /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 
 async function fetchRepositoryFiles(repository: string, token: string, issue: unknown) {
   if (!isValidRepositorySlug(repository)) throw new Error("Repository must use the owner/repository format.");
@@ -29,7 +25,7 @@ async function fetchRepositoryFiles(repository: string, token: string, issue: un
   if (!repositoryResponse.ok) throw new Error("Failed to fetch repository information");
   const repositoryData = await repositoryResponse.json() as { default_branch?: string };
   const defaultBranch = repositoryData.default_branch;
-  if (!defaultBranch || !/^[A-Za-z0-9_.-]+$/.test(defaultBranch)) throw new Error("Repository returned an invalid default branch.");
+  if (!isValidRepositoryDefaultBranch(defaultBranch)) throw new Error("Repository returned an invalid default branch.");
   const treeResponse = await fetch(`https://api.github.com/repos/${repository}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`, { headers });
   if (!treeResponse.ok) throw new Error("Failed to fetch repository files");
   const treeData = await treeResponse.json() as { truncated?: boolean; tree?: Array<{path:string;type:string;size?:number;sha?:string}> };

@@ -101,12 +101,13 @@ export function normalizeDiscoveredIssues(
 ): { issues: DiscoveredIssue[]; excluded: { pullRequest: number; malformed: number; closed: number; locked: number; duplicate: number; claimed: number; stale: number } } {
   const excluded = { pullRequest: 0, malformed: 0, closed: 0, locked: 0, duplicate: 0, claimed: 0, stale: 0 };
   const issues: DiscoveredIssue[] = [];
+  const seenIds = new Set<number>();
   const cutoff = now - staleDays * 24 * 60 * 60 * 1000;
 
   for (const item of items) {
     if (!item || typeof item !== "object") { excluded.malformed += 1; continue; }
     if (item?.pull_request) { excluded.pullRequest += 1; continue; }
-    if (!Number.isSafeInteger(item?.id) || !Number.isSafeInteger(item?.number) ||
+    if (!Number.isSafeInteger(item?.id) || (item.id as number) <= 0 || !Number.isSafeInteger(item?.number) || (item.number as number) <= 0 ||
         typeof item.title !== "string" || !item.title.trim() ||
         typeof item.html_url !== "string" || !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[0-9]+$/.test(item.html_url) ||
         typeof item.repository_url !== "string" || !/^https:\/\/api\.github\.com\/repos\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(item.repository_url) ||
@@ -114,6 +115,12 @@ export function normalizeDiscoveredIssues(
         typeof item.updated_at !== "string" || !Number.isFinite(Date.parse(item.updated_at))) {
       excluded.malformed += 1; continue;
     }
+    const repository = item.repository_url.replace("https://api.github.com/repos/", "");
+    const expectedIssueUrl = `https://github.com/${repository}/issues/${item.number}`;
+    if (item.html_url.toLowerCase() !== expectedIssueUrl.toLowerCase()) { excluded.malformed += 1; continue; }
+    if (seenIds.has(item.id as number)) { excluded.duplicate += 1; continue; }
+    seenIds.add(item.id as number);
+
     if (item.state !== "open") { excluded.closed += 1; continue; }
     if (item.locked === true) { excluded.locked += 1; continue; }
 
@@ -131,7 +138,6 @@ export function normalizeDiscoveredIssues(
     const stale = Date.parse(item.updated_at) < cutoff;
     if (stale) { excluded.stale += 1; continue; }
 
-    const repository = item.repository_url.replace("https://api.github.com/repos/", "");
     issues.push({
       id: item.id as number,
       number: item.number as number,
