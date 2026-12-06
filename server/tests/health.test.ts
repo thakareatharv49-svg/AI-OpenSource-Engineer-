@@ -617,3 +617,203 @@ test("atomic commit retry recognizes the proposal trailer and does not create a 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+function proposalFingerprintForTest(changes: Array<{ filePath: string; content: string }>, commitMessage: string): string {
+  return createHash("sha256").update(JSON.stringify({
+    message: commitMessage.trim(),
+    changes: changes.map(change => ({ filePath: change.filePath.trim(), content: change.content }))
+      .sort((a, b) => a.filePath.localeCompare(b.filePath)),
+  })).digest("hex").slice(0, 24);
+}
+
+async function createApprovedWorkflowForSession(
+  sessionId: string,
+  changes: Array<{ filePath: string; content: string }>,
+  commitMessage: string,
+): Promise<{ workflowId: string; proposalHash: string; version: number }> {
+  const headers = {
+    "Content-Type": "application/json",
+    Cookie: "aose_session=" + sessionId,
+    Origin: "http://localhost:5173",
+  };
+  const created = await originalFetchForTest(baseUrl + "/api/lifecycle", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      idempotencyKey: "approval-security-" + crypto.randomUUID(),
+      issueUrl: "https://github.com/upstream/demo/issues/1",
+      repository: "upstream/demo",
+    }),
+  });
+  assert.equal(created.status, 201);
+  const initial = await created.json() as { contribution: { id: string; version: number } };
+  let version = initial.contribution.version;
+  for (const state of ["analyzing", "planning", "proposal_ready", "awaiting_approval"]) {
+    const moved = await originalFetchForTest(baseUrl + "/api/lifecycle/" + initial.contribution.id, {
+      method: "PATCH", headers, body: JSON.stringify({ state, expectedVersion: version }),
+    });
+    assert.equal(moved.status, 200);
+    version = ((await moved.json()) as { contribution: { version: number } }).contribution.version;
+  }
+  const approved = await originalFetchForTest(baseUrl + "/api/lifecycle/" + initial.contribution.id + "/approve", {
+    method: "POST", headers, body: JSON.stringify({ expectedVersion: version, commitMessage, changes }),
+  });
+  assert.equal(approved.status, 200);
+  const result = await approved.json() as { proposalHash: string; contribution: { version: number } };
+  return { workflowId: initial.contribution.id, proposalHash: result.proposalHash, version: result.contribution.version };
+}
+
+test("commit-proposal fails closed without a server-recorded human approval", async () => {
+  const session = createGithubSession({ login: "approval-missing-user", avatarUrl: null, accessToken: "mock-token" });
+  const changes = [{ filePath: "src/safe.ts", content: "export const safe = true;\n" }];
+  const commitMessage = "Add safe module";
+  let githubCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith("https://api.github.com/")) githubCalls += 1;
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const response = await originalFetchForTest(baseUrl + "/api/github/commit-proposal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: "aose_session=" + session.id },
+      body: JSON.stringify({
+        owner: "approval-missing-user", repo: "demo-fork", branchName: "ai-fix",
+        commitMessage, changes, workflowId: crypto.randomUUID(),
+        proposalHash: proposalFingerprintForTest(changes, commitMessage),
+      }),
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, "HUMAN_APPROVAL_REQUIRED");
+    assert.equal(githubCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("commit-proposal rejects changed proposal content after approval", async () => {
+  const session = createGithubSession({ login: "approval-tamper-user", avatarUrl: null, accessToken: "mock-token" });
+  const approvedChanges = [{ filePath: "src/safe.ts", content: "export const safe = true;\n" }];
+  const commitMessage = "Add safe module";
+  const approval = await createApprovedWorkflowForSession(session.id, approvedChanges, commitMessage);
+  const tamperedChanges = [{ filePath: "src/safe.ts", content: "export const safe = false;\n" }];
+  let githubCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith("https://api.github.com/")) githubCalls += 1;
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const response = await originalFetchForTest(baseUrl + "/api/github/commit-proposal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: "aose_session=" + session.id },
+      body: JSON.stringify({
+        owner: "approval-tamper-user", repo: "demo-fork", branchName: "ai-fix",
+        commitMessage, changes: tamperedChanges, workflowId: approval.workflowId,
+        proposalHash: approval.proposalHash,
+      }),
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, "HUMAN_APPROVAL_REQUIRED");
+    assert.equal(githubCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("commit-proposal does not allow another GitHub user to reuse an approved workflow", async () => {
+  const ownerSession = createGithubSession({ login: "approval-owner-user", avatarUrl: null, accessToken: "owner-token" });
+  const otherSession = createGithubSession({ login: "approval-other-user", avatarUrl: null, accessToken: "other-token" });
+  const changes = [{ filePath: "src/owned.ts", content: "export const owned = true;\n" }];
+  const commitMessage = "Add owned module";
+  const approval = await createApprovedWorkflowForSession(ownerSession.id, changes, commitMessage);
+  let githubCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith("https://api.github.com/")) githubCalls += 1;
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const response = await originalFetchForTest(baseUrl + "/api/github/commit-proposal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: "aose_session=" + otherSession.id },
+      body: JSON.stringify({
+        owner: "approval-other-user", repo: "demo-fork", branchName: "ai-fix",
+        commitMessage, changes, workflowId: approval.workflowId, proposalHash: approval.proposalHash,
+      }),
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, "HUMAN_APPROVAL_REQUIRED");
+    assert.equal(githubCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("commit-proposal rejects an approved workflow after it is cancelled", async () => {
+  const session = createGithubSession({ login: "approval-cancel-user", avatarUrl: null, accessToken: "mock-token" });
+  const changes = [{ filePath: "src/cancelled.ts", content: "export const cancelled = true;\n" }];
+  const commitMessage = "Add cancelled module";
+  const approval = await createApprovedWorkflowForSession(session.id, changes, commitMessage);
+  const cancelled = await originalFetchForTest(baseUrl + "/api/lifecycle/" + approval.workflowId, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Cookie: "aose_session=" + session.id, Origin: "http://localhost:5173" },
+    body: JSON.stringify({ state: "cancelled", expectedVersion: approval.version }),
+  });
+  assert.equal(cancelled.status, 200);
+  let githubCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith("https://api.github.com/")) githubCalls += 1;
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const response = await originalFetchForTest(baseUrl + "/api/github/commit-proposal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: "aose_session=" + session.id },
+      body: JSON.stringify({
+        owner: "approval-cancel-user", repo: "demo-fork", branchName: "ai-fix",
+        commitMessage, changes, workflowId: approval.workflowId, proposalHash: approval.proposalHash,
+      }),
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).code, "WORKFLOW_STATE_INVALID");
+    assert.equal(githubCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("pull-request creation requires the approved workflow to reach commit_complete", async () => {
+  const session = createGithubSession({ login: "approval-pr-user", avatarUrl: null, accessToken: "mock-token" });
+  const changes = [{ filePath: "src/pr.ts", content: "export const pr = true;\n" }];
+  const approval = await createApprovedWorkflowForSession(session.id, changes, "Add PR module");
+  const calls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("https://api.github.com/")) {
+      calls.push(url);
+      if (url === "https://api.github.com/user") return githubJson({ login: "approval-pr-user" });
+      throw new Error("PR creation must stop before upstream/fork lookup: " + url);
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const response = await originalFetchForTest(baseUrl + "/api/github/pull-request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: "aose_session=" + session.id },
+      body: JSON.stringify({
+        owner: "upstream", repo: "demo", title: "Add approved proposal",
+        headBranch: "approval-pr-user:ai-fix", headRepository: "demo-fork",
+        baseBranch: "main", workflowId: approval.workflowId, proposalHash: approval.proposalHash,
+      }),
+    });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).code, "APPROVAL_SCOPE_MISMATCH");
+    assert.deepEqual(calls, ["https://api.github.com/user"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
