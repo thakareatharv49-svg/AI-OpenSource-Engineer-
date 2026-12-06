@@ -491,15 +491,15 @@ router.post("/commit-proposal", async (req, res) => {
     if (!approval || approval.approvedProposalHash !== proposalIdempotencyKey || !approval.approvedAt) {
       return res.status(403).json({ error: "This exact proposal has not been approved by the signed-in user.", code: "HUMAN_APPROVAL_REQUIRED" });
     }
+    if (!["fork_pending", "fork_ready", "branch_ready", "commit_preparing", "commit_complete"].includes(approval.state)) {
+      return res.status(409).json({ error: "This contribution workflow is not in a state that permits committing.", code: "WORKFLOW_STATE_INVALID" });
+    }
     const forkCheck = await verifyAuthenticatedFork(token, owner, repo);
     if (!forkCheck.ok) {
       return res.status(forkCheck.status).json({ error: forkCheck.error });
     }
     if (approval.repository.toLowerCase() !== forkCheck.parentFullName.toLowerCase()) {
       return res.status(403).json({ error: "The approved contribution belongs to a different upstream repository.", code: "APPROVAL_SCOPE_MISMATCH" });
-    }
-    if (!["fork_pending", "fork_ready", "branch_ready", "commit_preparing", "commit_complete"].includes(approval.state)) {
-      return res.status(409).json({ error: "This contribution workflow is not in a state that permits committing.", code: "WORKFLOW_STATE_INVALID" });
     }
 
     const headers = {
